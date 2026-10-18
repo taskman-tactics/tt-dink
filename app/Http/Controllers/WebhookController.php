@@ -11,6 +11,7 @@ use Illuminate\Http\Response;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Config;
+use Log;
 use Storage;
 
 class WebhookController extends Controller {
@@ -23,6 +24,7 @@ class WebhookController extends Controller {
         }
 
         $dink = $this->storeDink($payload, $image);
+        Log::withContext(['dinkId' => $dink->id]);
 
         try {
             if ($this->isDeath($payload)) {
@@ -33,9 +35,12 @@ class WebhookController extends Controller {
                 return $this->forward($dink, 'loot');
             }
 
-            $dink->update([ 'status' => DinkStatus::Dropped ]);
+            $dink->update(['status' => DinkStatus::Dropped]);
+            Log::info('Dink {dinkId} dropped due to no match');
         } catch (Exception $e) {
-            $dink->update([ 'status' => DinkStatus::Error ]);
+            $dink->update(['status' => DinkStatus::Error]);
+            Log::error('Dink {dinkId} threw exception while filtering: '.$e->getMessage(), ['exception' => $e]);
+            throw $e;
         }
 
         return null;
@@ -82,21 +87,23 @@ class WebhookController extends Controller {
     }
 
     private function getLootValue(array $payload): int {
-        if (!$this->isOfType($payload, DinkType::Loot)) {
+        if (! $this->isOfType($payload, DinkType::Loot)) {
             return 0;
         }
 
         $items = collect(Arr::get($payload, 'extra.items', []));
-        return $items->sum(static fn($item) => $item['priceEach'] * $item['quantity']);
+
+        return $items->sum(static fn ($item) => $item['priceEach'] * $item['quantity']);
     }
 
     private function forward(Dink $dink, string $webhook): Response {
-        $dink->update([ 'status' => DinkStatus::Forwarded ]);
+        $dink->update(['status' => DinkStatus::Forwarded]);
+        Log::info('Dink {dinkId} forwarded to webhook {webhook}', ['webhook' => $webhook]);
 
         return new Response(
             null,
             Response::HTTP_TEMPORARY_REDIRECT,
-            [ 'Location' => Config::string("webhooks.{$webhook}.url") ]
+            ['Location' => Config::string("webhooks.{$webhook}.url")]
         )->header('Content-Length', '0');
     }
 }
