@@ -24,7 +24,7 @@ class WebhookController extends Controller {
         }
 
         $dink = $this->storeDink($payload, $image);
-        Log::withContext(['dinkId' => $dink->id]);
+        Log::withContext(['dink' => $dink]);
 
         try {
             if ($this->isDeath($payload)) {
@@ -36,10 +36,10 @@ class WebhookController extends Controller {
             }
 
             $dink->update(['status' => DinkStatus::Dropped]);
-            Log::info('Dink {dinkId} dropped due to no match');
+            Log::info("Dink {$dink->id} dropped due to no match");
         } catch (Exception $e) {
             $dink->update(['status' => DinkStatus::Error]);
-            Log::error('Dink {dinkId} threw exception while filtering: '.$e->getMessage(), ['exception' => $e]);
+            Log::error("Dink {$dink->id} threw exception while filtering: {$e->getMessage()}", ['exception' => $e]);
             throw $e;
         }
 
@@ -98,7 +98,7 @@ class WebhookController extends Controller {
 
     private function forward(Dink $dink, string $webhook): Response {
         $dink->update(['status' => DinkStatus::Forwarded]);
-        Log::info('Dink {dinkId} forwarded to webhook {webhook}', ['webhook' => $webhook]);
+        Log::info("Dink {$dink->id} forwarded to webhook {$webhook}", ['webhook' => $webhook]);
 
         return new Response(
             null,
