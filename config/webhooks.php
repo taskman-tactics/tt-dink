@@ -2,6 +2,8 @@
 
 return [
 
+    'notify_method' => env('WEBHOOK_NOTIFY_METHOD', 'forward'),
+
     'test' => [
         'url' => env('TEST_WEBHOOK_URL'),
     ],

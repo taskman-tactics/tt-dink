@@ -5,7 +5,8 @@ namespace App\Http\Controllers;
 use App\Enums\DinkStatus;
 use App\Enums\DinkType;
 use App\Models\Dink;
-use Exception;
+use GuzzleHttp\Client;
+use GuzzleHttp\Exception\GuzzleException;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Http\UploadedFile;
@@ -13,14 +14,18 @@ use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Config;
 use Log;
 use Storage;
+use Throwable;
 
 class WebhookController extends Controller {
+    /**
+     * @throws Throwable
+     */
     public function __invoke(Request $request) {
         $image = $request->file('file');
-        if ($image !== null) {
-            $payload = json_decode($request->get('payload_json'), true);
-        } else {
+        if ($image === null) {
             $payload = $request->all();
+        } else {
+            $payload = json_decode($request->get('payload_json'), true);
         }
 
         $dink = $this->storeDink($payload, $image);
@@ -28,16 +33,16 @@ class WebhookController extends Controller {
 
         try {
             if ($this->isDeath($payload)) {
-                return $this->forward($dink, 'death');
+                return $this->notify($dink, $payload, $image, 'death');
             }
 
             if ($this->isLoot($payload)) {
-                return $this->forward($dink, 'loot');
+                return $this->notify($dink, $payload, $image, 'loot');
             }
 
             $dink->update(['status' => DinkStatus::Dropped]);
             Log::info("Dink {$dink->id} dropped due to no match");
-        } catch (Exception $e) {
+        } catch (Throwable $e) {
             $dink->update(['status' => DinkStatus::Error]);
             Log::error("Dink {$dink->id} threw exception while filtering: {$e->getMessage()}", ['exception' => $e]);
             throw $e;
@@ -96,14 +101,67 @@ class WebhookController extends Controller {
         return $items->sum(static fn ($item) => $item['priceEach'] * $item['quantity']);
     }
 
-    private function forward(Dink $dink, string $webhook): Response {
-        $dink->update(['status' => DinkStatus::Forwarded]);
-        Log::info("Dink {$dink->id} forwarded to webhook {$webhook}", ['webhook' => $webhook]);
+    /**
+     * @throws GuzzleException
+     */
+    private function notify(Dink $dink, array $payload, ?UploadedFile $image, string $webhook): ?Response {
+        $url = Config::string("webhooks.{$webhook}.url");
 
+        $notifyMethod = $this->getNotifyMethod();
+        if ($notifyMethod === 'forward') {
+            $response = $this->forward($url, $payload, $image);
+        } else {
+            $response = $this->redirect($url);
+        }
+
+        $dink->update(['status' => DinkStatus::Forwarded]);
+        Log::info("Dink {$dink->id} notified on webhook {$webhook}", [
+            'webhook' => $webhook,
+            'url' => $url,
+            'method' => $notifyMethod,
+        ]);
+
+        return $response;
+    }
+
+    /**
+     * @throws GuzzleException
+     */
+    private function forward(string $url, array $payload, ?UploadedFile $image): null {
+        $client = new Client;
+
+        if ($image === null) {
+            $options = ['json' => $payload];
+        } else {
+            $options = [
+                'multipart' => [
+                    [
+                        'name' => 'payload_json',
+                        'contents' => json_encode($payload),
+                    ],
+                    [
+                        'name' => 'files',
+                        'contents' => fopen($image->getRealPath(), 'r'),
+                        'filename' => $image->getClientOriginalName(),
+                    ],
+                ],
+            ];
+        }
+
+        $client->request('POST', $url, $options);
+
+        return null;
+    }
+
+    public function redirect(string $url): Response {
         return new Response(
             null,
             Response::HTTP_TEMPORARY_REDIRECT,
-            ['Location' => Config::string("webhooks.{$webhook}.url")]
+            ['Location' => $url]
         )->header('Content-Length', '0');
+    }
+
+    public function getNotifyMethod(): string {
+        return Config::string('webhooks.notify_method');
     }
 }
