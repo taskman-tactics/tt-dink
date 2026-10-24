@@ -81,7 +81,11 @@ class WebhookController extends Controller {
     private function withDeathQuote(array $payload, QuotesClient $quotes): array {
         $quote = $quotes->randomOne(categories: [QuoteCategory::Death]);
 
-        Arr::set($payload, 'embeds.0.description', $quote->quote);
+        $quoteDescription = <<<EOF
+        > {$quote->quote}
+        — {$quote->author}
+        EOF;
+        Arr::set($payload, 'embeds.0.description', $quoteDescription);
 
         return $payload;
     }
