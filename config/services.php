@@ -35,4 +35,9 @@ return [
         ],
     ],
 
+    'api_ninjas' => [
+        'key' => env('API_NINJAS_KEY'),
+        'base_url' => env('API_NINJAS_BASE_URL', 'https://api.api-ninjas.com'),
+    ],
+
 ];

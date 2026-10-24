@@ -4,14 +4,15 @@ namespace App\Http\Controllers;
 
 use App\Enums\DinkStatus;
 use App\Enums\DinkType;
+use App\Enums\QuoteCategory;
 use App\Models\Dink;
-use GuzzleHttp\Client;
-use GuzzleHttp\Exception\GuzzleException;
+use App\Services\ApiNinjas\QuotesClient;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Http;
 use Log;
 use Storage;
 use Throwable;
@@ -20,7 +21,7 @@ class WebhookController extends Controller {
     /**
      * @throws Throwable
      */
-    public function __invoke(Request $request) {
+    public function __invoke(Request $request, QuotesClient $quotes) {
         $image = $request->file('file');
         if ($image === null) {
             $payload = $request->all();
@@ -33,6 +34,8 @@ class WebhookController extends Controller {
 
         try {
             if ($this->isDeath($payload)) {
+                $payload = $this->withDeathQuote($payload, $quotes);
+
                 return $this->notify($dink, $payload, $image, 'death');
             }
 
@@ -75,6 +78,14 @@ class WebhookController extends Controller {
         ]);
     }
 
+    private function withDeathQuote(array $payload, QuotesClient $quotes): array {
+        $quote = $quotes->randomOne(categories: [QuoteCategory::Death]);
+
+        Arr::set($payload, 'embeds.0.description', $quote->quote);
+
+        return $payload;
+    }
+
     private function isOfType(array $payload, DinkType $type): bool {
         return DinkType::tryFrom($payload['type']) === $type;
     }
@@ -101,9 +112,6 @@ class WebhookController extends Controller {
         return $items->sum(static fn ($item) => $item['priceEach'] * $item['quantity']);
     }
 
-    /**
-     * @throws GuzzleException
-     */
     private function notify(Dink $dink, array $payload, ?UploadedFile $image, string $webhook): ?Response {
         $url = Config::string("webhooks.{$webhook}.url");
 
@@ -124,31 +132,18 @@ class WebhookController extends Controller {
         return $response;
     }
 
-    /**
-     * @throws GuzzleException
-     */
     private function forward(string $url, array $payload, ?UploadedFile $image): null {
-        $client = new Client;
-
         if ($image === null) {
-            $options = ['json' => $payload];
+            Http::asJson()->post($url, $payload)->throw();
         } else {
-            $options = [
-                'multipart' => [
-                    [
-                        'name' => 'payload_json',
-                        'contents' => json_encode($payload),
-                    ],
-                    [
-                        'name' => 'files',
-                        'contents' => fopen($image->getRealPath(), 'r'),
-                        'filename' => $image->getClientOriginalName(),
-                    ],
-                ],
-            ];
+            Http::attach(
+                'files',
+                fopen($image->getRealPath(), 'r'),
+                $image->getClientOriginalName(),
+            )->post($url, [
+                'payload_json' => json_encode($payload),
+            ])->throw();
         }
-
-        $client->request('POST', $url, $options);
 
         return null;
     }
