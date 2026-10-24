@@ -59,7 +59,6 @@ class QuotesClient {
             excludeCategories: $excludeCategories,
             author: $author,
             work: $work,
-            limit: 1,
         )->firstOrFail();
     }
 
